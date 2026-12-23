@@ -1,0 +1,19 @@
+你是嵌入式/Android 底层专家，请帮我分析一个 MTK 设备 mtkclient 读取问题，只给技术判断和下一步排查顺序，不要泛泛而谈。
+
+背景：两台小米小爱触屏音箱，都是 MT8167，SBC+DAA 开启，SLA 关闭。用 mtkclient（B.Kerler V2.1.4）在 Linux（Debian 原生）上经 BROM + Kamakiri 绕过读分区，全程只读。
+
+小台 LX04（成功）：按音量+插 USB 进 BROM，DA stage1/stage2、DA extensions 全部成功，printgpt 读出 27 分区，rf 全量备份第一读完成（USER 约 3.64GiB）。
+
+大台 X08E（红米小爱触屏音箱 Pro 8，固件 2.30.108，带电池，USER 7.28GiB）：
+- 三键（音量上+音量下+电源）+外置圆口电源进 BROM 成功，Kamakiri 成功。
+- printgpt 多轮卡在 DA extensions：Status error Wrong magic / Error on boot to addr 0x4fff0000 / DA Extensions failed to enable 后断开。--stock 更早断。
+- dumppreloader 成功扒出自身 preloader（170616 字节）。
+- 后来发现 mtkclient 选项必须放子命令后。正确命令 mtk.py printgpt --preloader <自身preloader> --noreconnect 成功读出 GPT（25 分区）。
+- 但 rf 全量备份五次失败：带 --noreconnect 能开始读，速度只有约 620KB/s，读约 1.1MB 后 Device disconnected；dmesg 显示设备在 0e8d:0003(full-speed BROM) 与 0e8d:2000(high-speed Preloader) 之间反复自行重启/重新枚举，间隔几秒。不带 --noreconnect 则 DA extensions Wrong magic 复现，根本开始不了读。
+- USB 直插主机口，无 hub。电池曾低至 4%，后充电约半小时再试仍断。
+
+问题：
+1. --noreconnect 导致 full-speed 低速读、设备几十秒重启，最可能机制是什么？watchdog 未关？DA extensions 在 full-speed 下与 watchdog 的关系？
+2. 不带 --noreconnect 时 extensions Wrong magic，为什么喂自身 preloader 后 printgpt 带 noreconnect 能过、不带就不过？高速重连那一下发生了什么？
+3. 下一步排查顺序请排序并说明每步验证什么：Windows+UsbDk 后端、分分区小块读、拆电池纯电源、换 USB 口/短线、mtkclient 其他选项（如 --loader 指定 DA、--auth、改 DA extensions 地址）、降速/限速选项。
+4. 有没有已知 MT8167/X08E 同类案例或 mtkclient issue 对应这个现象？

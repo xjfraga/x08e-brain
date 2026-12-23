@@ -1,0 +1,15 @@
+# 永不入库：备份镜像、固件、密钥、设备标识
+*.img
+*.bin
+*.mbn
+backup/
+backups/
+firmware/
+userdata/
+.env
+*.key
+*.pem
+config.json
+secrets.*
+__pycache__/
+*.pyc
