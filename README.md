@@ -1,91 +1,117 @@
-# 小爱触屏音箱 Pro 8（X08E）换脑实录
+# Redmi 小爱触屏音箱 Pro 8（X08E）刷机教程
 
-把一台闲置的 Redmi 小爱触屏音箱 Pro 8（型号 X08E，联发科 MT8167，Android 9，2GB 内存）
-改造成能接大模型的语音终端：原生小爱保留天气、家居、音乐、闹钟，
-开放问题旁路交给大模型回答，用原生嗓子播报。
+把闲置的 X08E（MT8167，Android 9，A/B 双槽）解锁、开 root，
+改造成自己的终端。本文是实机全过程：每一步怎么做、踩了哪些坑、
+失败了怎么退回来。照着做的人先读完「踩坑清单」再动手。
 
-> 状态：进行中。2026-12-23 夜突破：LX04 与 X08E 两台均已进 BROM、
-> Kamakiri 绕过、读出完整分区表（此前多轮失败的根因是一根只能充电不传数据的坏线）。
-> X08E 高速重连后 DA extensions 必报 Wrong magic（Linux/Windows 一致），
-> 只能 `--noreconnect` 低速读，连续读约 1.7MB 设备复位，故 boot_b 用
-> 1.5MB 分段读拼齐并哈希留档；para 显示活动槽为 A。
-> 写入方案已定（改 boot_b prop 开 root ADB + seccfg 解锁 + para 翻优先级，A 槽不动），
-> 候选图离线构建验证中，尚未写入任何分区。本文记录全过程，包括失败。
+> 状态（2026-12-24）：BROM 已通、seccfg 已 unlock（开机 Orange State）、
+> para 回滚后正常进桌面；root 候选图（Magisk patch boot_a）备料中，
+> 写入验证后更新本文。未验证的步骤明确标注，不装作已完成。
 
-## 为什么不是一键刷机
+## 准备
 
-- open-xiaoai 等成熟项目只支持无屏的 LX06 / OH2P，触屏机型不在名单。
-- 同为 MT8167 的触屏家族已有实机先例：X08C 已 ADB 装小智客户端本地唤醒与原厂并存；
-  LX04 已 MTK BROM 双备份 eMMC、只写 boot_b + seccfg 首扇区拿到认证 root ADB，
-  旁路读原生 ASR 日志接大模型。
-- X08E 尚无公开完整教程，本项目是按同芯片路线移植，先探路、后动手。
+- 一台 X08E（固件 2.30.108 实测；弹 OTA 升级先取消并断 WiFi，防自动升）
+- 一根**能传数据**的 Micro-USB 线（见踩坑 1）
+- 圆口电源适配器（只靠 USB 供电带不动开机）
+- 一台 Linux 电脑装 mtkclient（Windows 驱动会被内存完整性 HVCI 拦，见踩坑 2）
+- 电量充到 40% 以上再写入
 
-## 路线
+## 第一步：进 BROM，读分区表（只读，零风险）
 
-1. **只读探路**：固件版本、USB 枚举、BROM 握手、分区表读取。
-2. **全量备份**：eMMC 整片读两遍，SHA256 逐对一致，GPT CRC 通过。
-3. **开认证 root ADB**：参照 LX04 方案，只动最小范围，写后双读回验证。
-4. **旁路客户端**：读原生语音识别日志，本地规则分流，
-   天气/家居/音乐留给原生，开放问题转大模型，原生 TTS 播报，静音门控压抢答。
-5. **验收**：物理重启后用嘴问、听答、打断、原生功能复测，逐项记录。
+mtkclient 选项必须放在子命令**后面**，放前面不生效：
 
-## 能接哪些模型
+```bash
+cd mtkclient
+sudo venv/bin/python mtk.py printgpt --preloader x08e-preloader.bin --noreconnect
+```
 
-客户端只认 OpenAI 兼容接口，换模型只改 base_url / model / key 三行：
+触发手法：脚本先启动进 `Waiting for PreLoader VCOM`，再三键
+（音量上+音量下+电源）按死、插圆口电源，长按到 DA Extensions 成功后松手。
+先插线再启动脚本，Python+DA 加载会吃掉约 4.7 秒的 DA 窗口，必报 Wrong magic。
 
-| 模型 | 接入方式 | 备注 |
+X08E 关键分区偏移（25 分区）：
+
+| 分区 | 偏移 | 大小 |
 |---|---|---|
-| 豆包（火山方舟） | OpenAI 兼容 | 首选：已有账号与 key，中文口语好，关思考后首字约 1.5 秒 |
-| DeepSeek | OpenAI 兼容 | LX04 先例用的就是它，带联网搜索 |
-| 通义千问 Qwen | OpenAI 兼容（百炼） | 维语/中文都行 |
-| MiniMax / Kimi | OpenAI 兼容 | LX04 实录主备就是这两家 |
-| Gemini | OpenAI 兼容端点 | 需境外出口，家里走东京固定出口 |
-| ChatGPT / Claude | 官方 API 或兼容网关 | 需境外出口与付费账号 |
-| 本地 Qwen（Ollama） | 局域网 OpenAI 兼容 | 主力机 4060 在线时可用，关机即断，不作主力 |
+| seccfg | 0x3880000 | 256KB |
+| boot_a | 0x39C0000 | 16MB |
+| boot_b | 0x49C0000 | 16MB |
+| para | 0x59C0000 | boot_control 在 +0x800 扇区 |
+| system_a/b | — | 各 1.5GB |
+| userdata | 0xe6f80000 | — |
 
-语音层（如果走小智客户端路线而非旁路日志路线）：
-ASR 可选 FunASR 本地 / 豆包流式；TTS 可选豆包流式 / EdgeTTS 免费 / 原生小爱嗓子。
-旁路路线直接复用原生 ASR + 原生 TTS，少一层延迟，也少一层故障。
+无 vbmeta，有 dtbo_a/b。preloader 可用 mtkclient 从设备扒出留档。
 
-## 脸：带眼睛的机器人（2026-12-18 用户定）
+## 第二步：备份小分区（写入前必做）
 
-目标形态不只是换脑，还要换脸：8 寸屏全屏显示一对会动的眼睛，
-像 ESP32 小智桌面机器人那样，但屏幕、喇叭、麦克风、摄像头都现成，
-不用另买板子。表情跟状态走：
+全量备份太慢可以放弃，但 boot_a、boot_b、seccfg、lk、para 原图必须先存底。
+`ro` 读、`wo` 写，偏移都是 flash 绝对字节偏移，支持十六进制：
 
-- 待机：眨眼、眼珠慢慢四处看
-- 唤醒/聆听：眼睛睁大看向你
-- 思考（等模型）：眼珠上翻/转圈
-- 说话：眼睛弯成笑眼，配嘴型或声波动画
-- 出错/没听清：晕乎眼
-- 睡眠：闭眼，角落小字时钟/天气
+```bash
+sudo venv/bin/python mtk.py ro 0x3880000 0x40000 seccfg.bin --preloader x08e-preloader.bin --noreconnect
+```
 
-第一版只做大眼睛全屏应用，不替换原厂桌面，随时能退回小爱界面；
-摄像头追人脸让眼睛跟着人走是第二步，先验证权限与隐私边界再上。
+高速重连 DA extensions 必报 Wrong magic，只能 `--noreconnect` 低速（约 700KB/s）。
+DA 窗口固定约 4.7 秒：每会话最多写 2 个 512KB 块，读 1.5MB 左右。
+大分区拆 512KB 小块多会话续跑，逐块哈希留档，缺块续读不重读。
 
-脸的定版（2026-12-18 用户选）：**Hana 的脸**——绿双马尾、羊角、
-红眼睛。不用真人静态照片硬眨眼，做分层卡通脸：头发/羊角是底图，
-眼睛、嘴巴、腮红是可动图层，眨眼、视线、口型、表情都靠图层动画。
+## 第三步：seccfg unlock
+
+```bash
+sudo venv/bin/python mtk.py da seccfg unlock --preloader x08e-preloader.bin --noreconnect
+```
+
+成功判据日志原句：`DaHandler - Successfully wrote seccfg.`
+读回 diff 应只有 lock_state 1→3 和 hash 区重算（约 33 字节）。
+开机出现 Orange State「device has been unlocked」即 lk 认了解锁。
+
+**退出码不可信**：wo 失败退出码仍是 0，ro/unlock 失败只报错继续。
+每一步看日志原句判成败：wo 成功是
+`Wrote <file> to offset <hex> with length <hex>.`
+
+## 第四步：改 boot 开 root（进行中）
+
+我们先试了改 boot_b 的 prop.default 两行
+（ro.debuggable=1、ro.adb.secure=0）+ para 翻 B 槽优先，**失败**：
+B 槽是旧版固件残留（build 557），A 槽才是现行版（build 596），
+旧内核配新 system 起不来，黑屏卡 preloader，自动回落 A 槽。
+
+教训：
+- 改哪槽，先读哪槽原图对比 build 版本，别假设双槽同版
+- boot 镜像真实长度之后有 DER 证书签名尾，改图不能无视
+- para 的 boot_control 在 para+0x800，翻优先级要重算 CRC32；
+  lk 不会帮你改回，回落不是永久的，不回滚每次开机都先试坏槽
+
+现行方案：Magisk patch boot_a 原图（596 版），512KB 小块写回 boot_a，
+para 保持 A 优先，原图块作回滚。验证结果更新在实录里。
+
+para 回滚写法（救砖用）：
+
+```bash
+sudo venv/bin/python mtk.py wo 0x59C0800 0x200 para-bootcontrol.rollback.bin --preloader x08e-preloader.bin --noreconnect
+```
+
+## 踩坑清单
+
+1. **数据线**：只能充电不传数据的线会让所有握手失败，看起来像固件堵死 BROM。我们栽了多轮，换新线一次通。先换线，再怀疑固件。
+2. **Windows 驱动**：usb2ser.sys 被内存完整性（HVCI）拦。走 Linux 原生跑 mtkclient，别关 Windows 安全设置硬扛。
+3. **选项位置**：mtkclient 的 `--preloader/--noreconnect` 必须放子命令后；`multi` 的选项放 multi 前、内层每条自带，分号后不能有空格。
+4. **DA 窗口 4.7 秒**：与写入量无关。1.5MB 整段写必断连；512KB 小块、每会话 2 块是安全节奏。脚本必须预启动进 Waiting 再插线。
+5. **供电**：设备带电池，拔圆口关不了机；只靠 USB 供电会 0003/2000 循环重启。圆口+USB 都插，三键强制重启触发。
+6. **双槽不同版**：B 槽可能是旧固件残留。动手前双槽 boot 都读出来比 build 号。
+7. **退出码说谎**：成败看日志原句，不看退出码。
+8. **expdb 没现场**：崩溃日志分区只有旧 kernel oops，没有 lk 拒启原因，别指望它。
+9. **OTA**：开机弹升级点取消、断 WiFi，刷机期间别让它自动升级换掉分区。
+10. **电量**：待机一夜能耗光，写入前充到 40% 以上。
 
 ## 安全边界
 
-- 只操作自有设备；不公开序列号、MAC、账号、密钥、内网地址。
-- 备份镜像、固件、userdata 永不进仓库（见 .gitignore）。
-- 每一步写入前先有可回滚原件与哈希；不确定就停，记录后跳过。
+- 只操作自有设备；序列号、MAC、账号、密钥不进仓库。
+- 备份镜像、固件、userdata 永不公开。
+- 每一步写入前先有可回滚原件与哈希；不确定就停。
 
-## 过程记录
+## 实录
 
-- [2026-12-23 突破夜实录](docs/log-2026-12-23.md)
+- [2026-12-23 突破夜：坏线、BROM、写入](docs/log-2026-12-23.md)
+- [2026-12-24 para 回滚与只读排查](docs/log-2026-12-24.md)
 - [2026-12-18 开工记录](docs/log-2026-12-18.md)
-- [今晚施工单](docs/tonight-plan.md)
-- [模型选型](docs/models.md)
-
-## 参考
-
-- XiaoSeek LX04：https://github.com/Goldloli/xiaoai-deepseek-lx04
-- LX04 MTK root ADB 实录：https://blog.margrop.net/post/xiaomi-lx04-mtk-root-adb-llm-hack/
-- X08C 小智改造实录：https://blog.margrop.net/post/xiaomi-x08c-xiaozhi/
-- mtkclient：https://github.com/bkerler/mtkclient
-- open-xiaoai（仅 LX06/OH2P）：https://github.com/idootop/open-xiaoai
-
-与小米及各模型厂商无官方关联。刷机有变砖风险，后果自负。
