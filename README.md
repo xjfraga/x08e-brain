@@ -115,3 +115,7 @@ sudo venv/bin/python mtk.py wo 0x59C0800 0x200 para-bootcontrol.rollback.bin --p
 - [2026-12-23 突破夜：坏线、BROM、写入](docs/log-2026-12-23.md)
 - [2026-12-24 para 回滚与只读排查](docs/log-2026-12-24.md)
 - [2026-12-18 开工记录](docs/log-2026-12-18.md)
+
+### ADB access precautions
+
+Keep ADB access limited to a trusted test host or isolated local network; do not expose TCP 5555 to the public internet. Never commit ADB key material, personal identifiers, real service credentials, or raw device backups. Revoke temporary authorizations and disable network ADB when testing is finished.

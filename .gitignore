@@ -13,3 +13,18 @@ config.json
 secrets.*
 __pycache__/
 *.pyc
+
+# Local dumps, keys, raw logs and archives must stay outside public Git.
+.env.*
+!.env.example
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+*.log
+*.dump
+adbkey
+adbkey.pub
+*.p12
+*.pfx
